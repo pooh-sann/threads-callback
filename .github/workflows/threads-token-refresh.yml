@@ -1,0 +1,34 @@
+name: Threads トークン延長
+
+# 長期トークンは60日で切れるので、毎週延長して Secrets を上書きする。
+# Secrets に GH_SECRETS_TOKEN（このリポジトリの Secrets を書ける個人用トークン）が必要。
+
+on:
+  schedule:
+    - cron: "0 1 * * 1" # 毎週月曜 10:00（日本時間）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 延長して Secrets を更新
+        env:
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+        run: |
+          if [ -z "$THREADS_ACCESS_TOKEN" ]; then
+            echo "::notice::THREADS_ACCESS_TOKEN が未登録なのでスキップしました"; exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::GH_SECRETS_TOKEN が未登録です。docs/auto-post.md の「トークンの自動延長」を参照してください"; exit 1
+          fi
+          NEW_TOKEN="$(python scripts/refresh_token.py)"
+          echo "::add-mask::$NEW_TOKEN"
+          printf '%s' "$NEW_TOKEN" | gh secret set THREADS_ACCESS_TOKEN --repo "$GITHUB_REPOSITORY"
+          echo "THREADS_ACCESS_TOKEN を更新しました"

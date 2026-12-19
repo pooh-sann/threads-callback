@@ -1,0 +1,62 @@
+name: Threads 自動投稿
+
+on:
+  schedule:
+    # 日本時間 7:30 / 12:15 / 21:00（GitHubの混雑で数分〜数十分遅れることがあります）
+    - cron: "30 22 * * *"
+    - cron: "15 3 * * *"
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "投稿せず、次に投稿される内容だけ表示する"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: threads-post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 投稿
+        env:
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python scripts/threads_post.py --dry-run
+          elif [ -z "$THREADS_ACCESS_TOKEN" ] || [ -z "$THREADS_USER_ID" ]; then
+            echo "::notice::Secrets が未登録なので投稿をスキップしました（docs/setup-threads.md を参照）"
+            python scripts/threads_post.py --dry-run
+          else
+            python scripts/threads_post.py
+          fi
+
+      - name: 投稿記録を保存
+        if: always()
+        run: |
+          if git diff --quiet posts/posted.json; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add posts/posted.json
+          git commit -m "Record Threads post [skip ci]"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1

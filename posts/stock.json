@@ -1,0 +1,22 @@
+{
+  "campaign": "launch_2026w52",
+  "default_link": "https://otenki-techo-preview.nukuterasu.workers.dev/welcome",
+  "default_link_mode": "reply",
+  "default_reply_text": "生年月日だけで、あなたの7日間のお天気が見られます（登録なし）👇\n{link}",
+  "posts": [
+    {
+      "id": "example-01",
+      "skip": true,
+      "theme": "見本",
+      "text": "これは形式の見本です（skip: true なので投稿されません）。\n\n今週のあなたは「晴れ」？それとも「くもり」？\n運気をお天気で見ると、予定の立て方が少し楽になります。"
+    },
+    {
+      "id": "example-02",
+      "skip": true,
+      "theme": "見本",
+      "link_mode": "body",
+      "not_before": "2026-12-22 07:00",
+      "text": "見本その2：link_mode を body にすると、下の位置に計測付きURLが入ります。\n\n{link}"
+    }
+  ]
+}
