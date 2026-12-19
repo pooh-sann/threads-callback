@@ -122,14 +122,29 @@ def read_csv(path: Path) -> list[dict]:
         return [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
 
 
+def load_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return default
+
+
 def load_meta() -> dict:
-    """data/post-meta.csv : ステップ3が投稿時に書く「計測の印」。
-    列: post_id, tag, type, theme （tag はリンクの utm_content など）。無ければ空。"""
+    """ステップ3の投稿記録から「計測の印」を読む。
+    posts/posted.json : id, media_id, reply_media_id, permalink, posted_at, utm_content
+    posts/stock.json  : 各投稿の theme（＝投稿の型）
+    返り値は media_id と utm_content の両方から引ける辞書。"""
+    stock = {p["id"]: p for p in load_json(ROOT / "posts" / "stock.json", {}).get("posts", [])}
     meta = {}
-    for r in read_csv(ROOT / "data" / "post-meta.csv"):
-        for key in (r.get("post_id"), r.get("tag")):
+    for r in load_json(ROOT / "posts" / "posted.json", []):
+        s = stock.get(r.get("id"), {})
+        m = {"post_id": r.get("id"), "media_id": str(r.get("media_id") or ""),
+             "reply_media_id": str(r.get("reply_media_id") or ""),
+             "tag": r.get("utm_content") or r.get("id"), "type": s.get("theme", ""),
+             "theme": s.get("theme", "")}
+        for key in (m["media_id"], m["tag"]):
             if key:
-                meta[key.strip()] = r
+                meta[key] = m
     return meta
 
 
@@ -144,9 +159,15 @@ def load_signups() -> list[tuple[date, int]]:
     return rows
 
 
-def attribute_clicks(posts: list[dict], clicks: dict) -> float:
-    """ユーザー単位のリンククリックを、そのリンクを本文に含む投稿に割り当てる。
-    1つのリンクを複数投稿で使い回すと均等割りになる（＝投稿ごとに別リンクにするのが前提）。"""
+def utm_content(url: str) -> str | None:
+    return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)).get("utm_content")
+
+
+def attribute_clicks(posts: list[dict], clicks: dict, meta: dict) -> float:
+    """ユーザー単位のリンククリックを投稿に割り当てる。
+    1) リンクの utm_content → 投稿記録(posted.json) → media_id（返信にリンクを置く場合もこれで分かる）
+    2) だめなら、そのリンクを本文に含む投稿（使い回しリンクは均等割り）"""
+    by_media = {p["id"]: p for p in posts}
     owners = defaultdict(list)
     for p in posts:
         for u in URL_RE.findall(p.get("text") or ""):
@@ -155,6 +176,10 @@ def attribute_clicks(posts: list[dict], clicks: dict) -> float:
         p["clicks"] = 0.0
     unmatched = 0
     for url, n in clicks.items():
+        m = meta.get(utm_content(url) or "")
+        if m and m["media_id"] in by_media:
+            by_media[m["media_id"]]["clicks"] += n
+            continue
         own = owners.get(norm_url(url))
         if not own:
             unmatched += n
@@ -166,9 +191,8 @@ def attribute_clicks(posts: list[dict], clicks: dict) -> float:
 
 def tag_of(post: dict) -> str | None:
     for u in URL_RE.findall(post.get("text") or ""):
-        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(u).query))
-        if q.get("utm_content"):
-            return q["utm_content"]
+        if utm_content(u):
+            return utm_content(u)
     return None
 
 
@@ -180,6 +204,7 @@ def enrich(posts: list[dict], meta: dict) -> None:
         p["jst"] = ts
         p["type"] = (m.get("type") or "").strip() or "未設定"
         p["theme"] = (m.get("theme") or "").strip()
+        p["post_key"] = m.get("post_id") or ""
         p["slot"] = ("朝(5-10時)" if 5 <= ts.hour < 11 else "昼(11-16時)" if ts.hour < 17
                      else "夜(17-22時)" if ts.hour < 23 else "深夜")
         body = URL_RE.sub("", text)
@@ -252,7 +277,7 @@ def hints(posts: list[dict], by: dict) -> dict:
         "best_length": best(by["length"]),
         "question_helps": (lambda r: r.get("あり", 0) > r.get("なし", 0))(
             {x["key"]: x["eng"] for x in by["question"]}),
-        "top_posts": [{"id": p["id"], "headline": p["headline"], "type": p["type"],
+        "top_posts": [{"id": p["id"], "stock_id": p.get("post_key"), "headline": p["headline"], "type": p["type"],
                        "permalink": p.get("permalink")} for p in top],
     }
 
@@ -324,7 +349,7 @@ def build_report(posts: list[dict], user: dict, unmatched: float, signups: list,
     if h["top_posts"]:
         L.append(f"- 一番反応が良かった「{h['top_posts'][0]['headline']}」の切り口で、言い回し違いを2本作る")
     if unmatched:
-        L.append("- 投稿に割り当てできないクリックがあります。投稿ごとに `utm_content` を変えたリンクにしてください")
+        L.append(f"- 投稿に割り当てできないクリックが {unmatched:.0f} 件あります（UTMなしのリンク、または28日より前の投稿）")
     L += ["", f"_サンプル数が少ないうちは傾向がぶれやすいです（集計対象 {len(posts)}本）。_", ""]
     h["pace"] = pace
     h["generated_at"] = today.isoformat()
@@ -350,7 +375,8 @@ def demo_posts(now: datetime) -> tuple[list[dict], dict]:
                       "replies": rnd.randint(0, 6), "reposts": rnd.randint(0, 3), "quotes": 0, "shares": rnd.randint(0, 2)})
         clicks[url] = int(views * rnd.uniform(0.002, 0.02) * (2 if t == "今日のお天気" else 1))
     user = {"profile_views": 1234, "clicks": clicks, "followers": 321}
-    meta = {f"demo{i:02d}": {"type": types[i % 4]} for i in range(24)}
+    meta = {f"demo{i:02d}": {"media_id": f"demo{i:02d}", "reply_media_id": "", "tag": f"demo{i:02d}",
+                             "type": types[i % 4], "theme": types[i % 4]} for i in range(24)}
     return posts, user, meta
 
 
@@ -377,7 +403,10 @@ def main() -> int:
             print("THREADS_USER_ID / THREADS_ACCESS_TOKEN が未設定のためスキップします", file=sys.stderr)
             return 0
         client = ThreadsClient(uid, tok)
-        posts = [p for p in client.posts(since, now) if p.get("media_type") != "REPOST_FACADE"]
+        meta = load_meta()
+        replies = {m["reply_media_id"] for m in meta.values() if m["reply_media_id"]}
+        posts = [p for p in client.posts(since, now)
+                 if p.get("media_type") != "REPOST_FACADE" and p["id"] not in replies]
         for p in posts:
             p.update(client.media_insights(p["id"]))
         # クリックはリンク単位の合計しか取れないため、28日分を取り投稿に割り当てる
@@ -385,13 +414,12 @@ def main() -> int:
         week_user = client.user_insights(week_since, now)
         user["profile_views"] = week_user["profile_views"]
         user["week_clicks"] = week_user["clicks"]
-        meta = load_meta()
 
     if not posts:
         print("対象期間に投稿がありません。レポートは作りません。")
         return 0
 
-    unmatched = attribute_clicks(posts, user["clicks"])
+    unmatched = attribute_clicks(posts, user["clicks"], meta)
     enrich(posts, meta)
     report_user = {**user, "clicks": user.get("week_clicks", user["clicks"])}
     signups = load_signups()

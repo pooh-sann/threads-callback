@@ -16,25 +16,16 @@
 必要な権限：`threads_basic`, `threads_manage_insights`（ステップ1で付与済みの想定）。
 Secrets：`THREADS_USER_ID`, `THREADS_ACCESS_TOKEN`。未設定なら何もせず終わります。
 
-## ステップ3（自動投稿）にお願いしたい「計測の印」
+## 投稿ごとのクリックの見分け方
 
-Threads はクリックを**投稿ごとではなくリンクURLごと**にしか返しません。投稿ごとのクリックを知るため：
+Threads はクリックを**投稿ごとではなくリンクURLごと**にしか返しません。そこでステップ3の自動投稿が付ける印を使います。
 
-1. 投稿に載せるリンクは投稿ごとに別のURLにする
-   例：`https://…/welcome?utm_source=threads&utm_medium=social&utm_content=20261220-am`
-2. 投稿したら `data/post-meta.csv` に1行追加する
+- 自動投稿のリンクには `utm_content=<投稿id>` が付く（`scripts/threads_post.py`）
+- 投稿すると `posts/posted.json` に `id`, `media_id`, `reply_media_id`, `utm_content` が記録される
+- 投稿の型は `posts/stock.json` の各投稿の `theme`
 
-```csv
-post_id,tag,type,theme
-18034567890123456,20261220-am,今日のお天気,冬至
-```
-
-- `post_id`：投稿APIが返すID（`tag` だけでもOK）
-- `tag`：リンクの `utm_content`
-- `type`：ステップ2で決めた投稿の型の名前
-- `theme`：任意
-
-印が無い投稿も集計はされますが、型が「未設定」になり、クリックが割り当てられない場合があります。
+週次ふり返りは「クリックされたリンクの `utm_content` → `posted.json` → `media_id`」で投稿にクリックを割り当てます。リンクを返信に置く形（`link_mode: reply`）でも親の投稿に付きます。
+手動投稿など印の無い投稿も集計されますが、型は「未設定」になり、クリックは本文にそのURLがあるときだけ割り当てます。
 
 ## 有料登録数の入れ方
 
